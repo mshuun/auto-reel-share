@@ -1,0 +1,108 @@
+:root {
+  color-scheme: light dark;
+  --ink: #19191e;
+  --muted: #5e606c;
+  --quiet: #6b6d79;
+  --paper: #ffffff;
+  --canvas: #fafafc;
+  --subtle: #f5f5f8;
+  --hover: #efeff4;
+  --edge: #e2e2e9;
+  --input: #bdbecb;
+  --accent: #394ed4;
+  --accent-hover: #2b39af;
+  --tint: #eef0ff;
+  --on-accent: #fff;
+  --danger: #b12744;
+  --danger-tint: #fceef1;
+  --good: #176746;
+  --good-tint: #e9f6ef;
+  --warn: #815500;
+  --warn-tint: #fff3d9;
+  font: 15px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f6f5fa;
+    --muted: #c0bfca;
+    --quiet: #aaa9b7;
+    --paper: #19191e;
+    --canvas: #121216;
+    --subtle: #222228;
+    --hover: #2c2c34;
+    --edge: #393941;
+    --input: #5a5968;
+    --accent: #acb6ff;
+    --accent-hover: #c1c8ff;
+    --tint: #282d4d;
+    --on-accent: #171b38;
+    --danger: #ff9cb0;
+    --danger-tint: #42262e;
+    --good: #86deb1;
+    --good-tint: #1d362b;
+    --warn: #ffd78c;
+    --warn-tint: #3c3120;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body, h1, h2, h3, p { margin: 0; }
+body { color: var(--ink); background: var(--canvas); }
+h1, h2, h3 { line-height: 1.28; letter-spacing: -.04em; text-wrap: balance; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.2rem; }
+h3 { font-size: 1.02rem; }
+a { color: var(--accent); text-underline-offset: .22em; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, a { touch-action: manipulation; }
+button {
+  cursor: pointer; font-weight: 650; border: 1px solid var(--edge); border-radius: 9px;
+  padding: .5rem .85rem; background: var(--paper);
+}
+button:enabled:hover { background: var(--hover); }
+button:disabled, input:disabled { cursor: default; }
+button:disabled { color: var(--quiet); background: var(--subtle); border-color: var(--edge); }
+button.primary { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+button.primary:enabled:hover { background: var(--accent-hover); }
+button.primary:disabled { color: var(--muted); background: var(--hover); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.text-link, .quiet, .danger-text { border: 0; background: transparent; }
+.text-link { color: var(--accent); font-weight: 650; text-decoration: none; }
+.text-link:hover { text-decoration: underline; }
+.quiet { color: var(--muted); }
+.danger-text { color: var(--danger); }
+input:not([type=checkbox]), textarea, select {
+  min-width: 0; width: 100%; border: 1px solid var(--input); border-radius: 8px;
+  padding: .55rem .7rem; background: var(--paper);
+}
+input::placeholder, textarea::placeholder { color: var(--quiet); }
+input[type=checkbox] { accent-color: var(--accent); }
+textarea { resize: vertical; }
+label { display: grid; gap: .4rem; font-weight: 620; }
+label small, small { color: var(--muted); font-size: .82rem; font-weight: 400; }
+.row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.split { justify-content: space-between; }
+.app-mark {
+  width: 2.1rem; height: 2.1rem; display: inline-block; flex: none;
+  background: url("icons/reel-share-128.png") center / contain no-repeat;
+}
+.glyph {
+  display: inline-block; width: 1.35rem; height: 1.35rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+}
+.badge {
+  display: inline-flex; align-items: center; border-radius: 100px; padding: .16rem .58rem;
+  color: var(--muted); background: var(--subtle); font-size: .77rem; font-weight: 660;
+  line-height: 1.55; white-space: nowrap;
+}
+.badge.good { color: var(--good); background: var(--good-tint); }
+.badge.warn { color: var(--warn); background: var(--warn-tint); }
+.badge.bad { color: var(--danger); background: var(--danger-tint); }
+.feedback { color: var(--danger); overflow-wrap: anywhere; }
+.feedback:empty, [hidden] { display: none !important; }
+@media (forced-colors: active) {
+  button, input, select, textarea { border: 1px solid ButtonText; }
+  .badge { outline: 1px solid CanvasText; }
+}

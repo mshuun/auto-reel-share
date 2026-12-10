@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as engine from '../extension/engine.js';
+import { advanceVisits, analysisKey, evidenceKey, migrateAnalysisHistory, recordVisit, retryAnalysis } from '../extension/visits.js';
+
+test('a pending revisit finishes in order and cannot undo a later queue cancellation', () => {
+  const app = { ...engine.createState(), failures: {} };
+  const group = engine.upsertGroup(app, { name: '영화', members: ['수진'], interest: '영화' });
+  const snapshot = { id: 'R', url: 'https://www.instagram.com/reel/R/', likes: 0, notes: [] };
+  recordVisit(app, { ...snapshot, watchedAt: 5 }, 'view1', 1);
+  advanceVisits(app);
+  recordVisit(app, { ...snapshot, watchedAt: 6 }, 'view2', 1);
+  advanceVisits(app);
+  assert.equal(app.reels[0].visitId, 'view1');
+  engine.setSummary(app, 'R', '첫 장면');
+  engine.applyDecision(app, { reelId: 'R', groupId: group.id, revision: group.revision,
+    match: true, banned: false, score: 88, reason: '영화 캡션' }, 10);
+  engine.cancelItem(app, app.queue[0].id, 11);
+  advanceVisits(app);
+  const reel = app.reels[0];
+  assert.equal(reel.visitId, 'view2');
+  assert.equal(reel.visits[0].summary, '첫 장면');
+  engine.setSummary(app, 'R', '두 번째 장면');
+  advanceVisits(app);
+  assert.deepEqual(engine.pendingDecisions(app), []);
+  assert.deepEqual(app.queue, []);
+  recordVisit(app, { ...snapshot, watchedAt: 20 }, 'later', 1);
+  advanceVisits(app);
+  engine.setSummary(app, 'R', '다시 본 장면');
+  assert.equal(engine.pendingDecisions(app)[0].groupId, group.id);
+});
+
+test('current group failures show scheduled versus terminal errors and retry only that visit', () => {
+  const app = { ...engine.createState(), failures: {} };
+  engine.upsertGroup(app, { id: 'A', name: 'A', interest: 'film', members: ['One'] });
+  const media = { id: 'R', url: 'https://www.instagram.com/reel/R/', watchedAt: 1, likes: 0 };
+  recordVisit(app, media, 'current', 1);
+  advanceVisits(app);
+  engine.setSummary(app, 'R', 'film');
+  const current = app.reels[0].visits[0];
+  app.failures.a = { reelId: 'R', visitId: 'current', groupId: 'A', message: 'busy', retryAt: 500 };
+  app.failures.other = { reelId: 'R', visitId: 'another', groupId: 'A', message: 'other', retryAt: null };
+  advanceVisits(app);
+  assert.deepEqual([current.status, current.retryAt, current.error], ['retryWait', 500, 'busy']);
+  app.failures.a.retryAt = null;
+  advanceVisits(app);
+  assert.deepEqual([current.status, current.error], ['error', 'busy']);
+  retryAnalysis(app, 'R', 'current');
+  advanceVisits(app);
+  assert.deepEqual([current.status, current.error], ['classifying', '']);
+  assert.ok(app.failures.other);
+  assert.equal(app.failures.a, undefined);
+});
+
+test('first revisit of a legacy reel scopes its existing classifications and retry timer to the original visit', () => {
+  const app = { ...engine.createState(), failures: {} };
+  for (const id of ['A', 'B']) engine.upsertGroup(app, { id, name: id, interest: 'film', members: ['One'] });
+  const reel = engine.recordReel(app, { id: 'legacy', url: 'https://www.instagram.com/reel/legacy/', watchedAt: 1 });
+  engine.setSummary(app, reel.id, 'first');
+  engine.applyDecision(app, { reelId: reel.id, groupId: 'A', revision: 1, match: false, banned: false, score: 0, reason: 'first' });
+  reel.facts = { evidence: 'first evidence' };
+  const previous = { reelId: reel.id, groupId: 'B', revision: 1, message: 'wait', retryAt: 500 };
+  const oldKey = analysisKey(previous);
+  app.failures[oldKey] = previous;
+  assert.ok(migrateAnalysisHistory(app));
+  assert.equal(reel.visitId, 'original');
+  recordVisit(app, { id: reel.id, url: reel.url, watchedAt: 2 }, 'later', 1);
+  advanceVisits(app);
+  const migratedKey = analysisKey({ ...previous, visitId: 'original' });
+  assert.equal(app.failures[oldKey], undefined);
+  assert.equal(app.failures[migratedKey].visitId, 'original');
+  assert.equal(reel.visitId, 'original');
+  assert.equal(evidenceKey(reel.id, reel.visitId), evidenceKey(reel.id));
+  assert.equal(reel.visits[0].status, 'retryWait');
+  assert.equal(reel.decisions[0].visitId, 'original');
+  assert.deepEqual(reel.visits[0].groupIds.sort(), ['A', 'B']);
+  app.failures[migratedKey].retryAt = null;
+  advanceVisits(app);
+  assert.equal(reel.visitId, 'later');
+  assert.deepEqual(reel.visits[0].targets, ['B']);
+  assert.deepEqual(reel.visits[0].facts, { evidence: 'first evidence' });
+  assert.throws(() => retryAnalysis(app, reel.id), /선택/);
+  retryAnalysis(app, reel.id, 'original');
+  assert.equal(reel.visits[0].retryRequested, true);
+  assert.equal(reel.visitId, 'later');
+  assert.equal(migrateAnalysisHistory(app), false);
+});

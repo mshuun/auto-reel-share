@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>기록·대기열 | Auto Reel Share</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/reel-share-32.png">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="manage.css">
+  <script type="module" src="manage.js"></script>
+</head>
+<body>
+  <a class="skip" href="#page-title">본문으로</a>
+  <aside>
+    <a class="brand" href="#watch"><i class="app-mark" aria-hidden="true"></i><span>Auto Reel Share</span></a>
+    <nav class="views" aria-label="기록과 설정">
+      <a href="#watch"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#reels"/></svg><span>시청 릴스</span></a>
+      <a href="#queue"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#queue"/></svg><span>전체 대기열</span><span id="nav-queue"></span></a>
+      <a href="#deliveries"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#send"/></svg><span>전송 로그</span></a>
+      <a href="#settings"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#settings"/></svg><span>설정</span></a>
+    </nav>
+    <section class="sidebar-groups" aria-labelledby="groups-label">
+      <div class="group-nav-title"><h2 id="groups-label">수신 그룹</h2></div>
+      <nav id="group-nav" aria-label="수신 그룹"></nav>
+      <button id="add-group" type="button"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#plus"/></svg>그룹 추가</button>
+    </section>
+  </aside>
+  <main id="content">
+    <header class="page-head"><div class="head-copy"><h1 id="page-title" tabindex="-1">시청 릴스</h1><p id="page-info"></p></div><div class="row" id="page-actions"></div></header>
+    <div id="view" aria-busy="true"><p class="blank">기록을 불러오는 중입니다.</p></div>
+  </main>
+  <div id="feedback" class="feedback toast" role="status"></div>
+  <dialog id="group-dialog" aria-labelledby="group-title">
+    <form id="group-form">
+      <header class="dialog-head"><h2 id="group-title">그룹 추가</h2><button class="quiet icon-button" type="button" data-close aria-label="닫기"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#close"/></svg></button></header>
+      <div class="dialog-body">
+      <label>그룹 이름<input name="name" type="text" required></label>
+      <label>수신자 표시 이름<textarea name="members" rows="3" required aria-describedby="members-hint"></textarea></label>
+      <small id="members-hint">Instagram 공유창에 보이는 이름을 한 줄에 한 명씩 입력하세요.</small>
+      <label>관심사 설명<textarea name="interest" rows="2" required placeholder="예) 직접 따라 할 수 있는 홈 베이킹 레시피"></textarea></label>
+      <label>금지 주제<textarea name="bannedTopics" rows="2" aria-describedby="ban-hint"></textarea></label>
+      <small id="ban-hint">한 줄에 한 주제씩 입력하세요. 수정하면 이 그룹의 대기 항목도 다시 검사합니다.</small>
+      <div class="form-grid">
+        <label>분류 기준<select name="strictness"><option value="strict">엄격</option><option value="normal" selected>보통</option><option value="broad">폭넓게</option></select></label>
+        <label>전송 우선순위<select name="priority"><option value="fifo">먼저 들어온 순서</option><option value="fit">AI 적합도 높은 순서</option><option value="likes">좋아요 많은 순서</option></select></label>
+        <label>최소 전송 간격 (분)<input name="minMinutes" type="number" min="0" step="any" required></label>
+        <label>최대 전송 간격 (분)<input name="maxMinutes" type="number" min="0" step="any" required></label>
+      </div>
+      <p id="group-error" class="feedback" role="alert"></p>
+      </div>
+      <footer class="row split"><button type="button" class="danger-text" id="delete-group">그룹 삭제</button><button class="primary" type="submit">그룹 저장</button></footer>
+    </form>
+  </dialog>
+</body>
+</html>

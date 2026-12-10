@@ -1,0 +1,27 @@
+# 로컬 작업 문서와 참고 확장
+/reference/
+/plan.md
+AGENTS.md
+agents.md
+/.agents/
+/.codex/
+
+# 배포 산출물과 Chrome이 생성하는 파일
+/dist/
+/auto-reel-share-*.zip
+*.crx
+*.pem
+/extension/_metadata/
+
+# 로컬 환경 설정과 개발 도구
+.env
+.env.*
+!.env.example
+node_modules/
+/coverage/
+npm-debug.log*
+/.vscode/
+/.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

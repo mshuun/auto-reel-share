@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto Reel Share</title>
+  <link rel="icon" type="image/png" href="icons/reel-share-32.png">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header class="popup-head">
+    <h1><i class="app-mark" aria-hidden="true"></i>Auto Reel Share</h1>
+    <a class="icon-link" href="manage.html#settings" target="_blank" aria-label="설정 열기" title="설정">
+      <svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#settings"/></svg>
+    </a>
+  </header>
+  <main>
+    <section class="run-card" aria-labelledby="run-title">
+      <div class="row split"><h2 id="run-title">자동 탐색</h2><span id="run-status" class="badge" role="status">불러오는 중</span></div>
+      <p id="run-detail"></p>
+      <form id="run-form">
+        <div class="quantity">
+          <div class="quantity-caption"><label for="scan-limit">이번 실행의 릴스 수</label><small id="scan-pace"></small></div>
+          <div class="stepper">
+            <button id="less" type="button" aria-label="릴스 수 줄이기" disabled><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#minus"/></svg></button>
+            <input id="scan-limit" type="number" min="1" step="1" required>
+            <button id="more" type="button" aria-label="릴스 수 늘리기" disabled><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#plus"/></svg></button>
+          </div>
+        </div>
+        <progress id="run-progress" aria-label="이번 실행의 탐색 진행률" hidden></progress>
+        <button id="run-action" type="submit" class="primary" disabled>
+          <svg class="glyph" aria-hidden="true"><use id="run-icon" href="icons/ui.svg#play"/></svg>
+          <span id="action-label">탐색 시작</span>
+        </button>
+      </form>
+      <p id="setup" hidden></p>
+    </section>
+    <nav class="activity" aria-label="대기 현황">
+      <a href="manage.html#watch" target="_blank">
+        <span class="metric-label"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#activity"/></svg>분석 대기·진행</span>
+        <strong id="pending-count">–</strong>
+      </a>
+      <a href="manage.html#queue" target="_blank">
+        <span class="metric-label"><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#queue"/></svg>발송 대기</span>
+        <strong id="queue-count">–</strong>
+      </a>
+    </nav>
+    <p class="feedback" id="feedback" role="status"></p>
+  </main>
+  <footer>
+    <a class="open-link" href="manage.html" target="_blank">기록·대기열 열기 <svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#arrow-up-right"/></svg></a>
+  </footer>
+</body>
+</html>

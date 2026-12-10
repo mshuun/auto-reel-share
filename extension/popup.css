@@ -1,0 +1,74 @@
+body {
+  /* Chrome computes its toolbar popup viewport from the document's intrinsic width. */
+  width: 368px; font-size: 14px; background: var(--paper);
+}
+.popup-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 16px 20px; border-bottom: 1px solid var(--edge);
+}
+.popup-head h1 { display: flex; align-items: center; gap: 9px; font-size: 19px; letter-spacing: -.055em; }
+.popup-head .app-mark { width: 33px; height: 33px; }
+.icon-link {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 100%;
+  color: var(--ink); text-decoration: none;
+}
+.icon-link:hover { background: var(--subtle); }
+.icon-link .glyph { width: 22px; height: 22px; }
+main { padding: 21px 20px 0; }
+.run-card h2 { font-size: 21px; }
+#run-status::before {
+  content: ''; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor;
+}
+#run-detail { margin: 7px 0 15px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.quantity {
+  padding: 12px 13px; min-height: 64px; background: var(--subtle); border-radius: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.quantity-caption { min-width: 0; }
+.quantity-caption label { font-weight: 700; }
+#scan-pace { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.stepper { display: flex; align-items: center; gap: 2px; }
+.stepper button { display: grid; place-items: center; width: 29px; height: 32px; border: 0; padding: 0; background: transparent; }
+.stepper button:enabled:hover { background: var(--hover); }
+.stepper button:disabled { background: transparent; color: var(--input); }
+.stepper .glyph { width: 16px; height: 16px; }
+#scan-limit {
+  width: 54px; border-color: transparent; padding: 2px; background: var(--paper); text-align: center;
+  font-size: 21px; font-weight: 670; font-variant-numeric: tabular-nums; letter-spacing: -.035em;
+  appearance: textfield; -moz-appearance: textfield;
+}
+#scan-limit::-webkit-inner-spin-button, #scan-limit::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#scan-limit:disabled { background: transparent; color: var(--muted); }
+#run-progress { display: block; width: 100%; height: 4px; margin-top: 12px; appearance: none; border: 0; }
+#run-progress::-webkit-progress-bar { border-radius: 4px; background: var(--subtle); }
+#run-progress::-webkit-progress-value { border-radius: 4px; background: var(--accent); }
+#run-action {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; min-height: 42px; margin-top: 12px; font-size: 14px;
+}
+#run-action .glyph { width: 17px; height: 17px; }
+#run-action.is-running { color: var(--ink); background: var(--paper); border-color: var(--input); }
+#run-action.is-running:hover:enabled { background: var(--subtle); }
+#setup, #feedback { margin-top: 10px; font-size: 12px; color: var(--muted); }
+#feedback { color: var(--danger); }
+#setup a { font-weight: 660; text-decoration: underline; }
+.activity {
+  display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--edge);
+  margin-top: 20px; padding: 13px 0;
+}
+.activity a {
+  display: flex; align-items: flex-start; flex-direction: column; gap: 2px; min-width: 0;
+  color: var(--ink); text-decoration: none; padding: 2px 0;
+}
+.activity a + a { padding-left: 20px; border-left: 1px solid var(--edge); }
+.metric-label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.metric-label .glyph { width: 15px; height: 15px; }
+.activity a:hover .metric-label { color: var(--accent); }
+.activity strong { font-size: 25px; line-height: 1.28; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
+footer { padding: 0 20px; }
+.open-link {
+  display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--edge);
+  color: var(--ink); padding: 13px 0 16px; text-decoration: none; font-weight: 660; font-size: 13px;
+}
+.open-link .glyph { width: 17px; height: 17px; }
+.open-link:hover { color: var(--accent); }

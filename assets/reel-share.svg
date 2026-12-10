@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>릴스 맞춤 DM</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="1" x2=".88" y2="0" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ff983e"/>
+      <stop offset=".33" stop-color="#ed4962"/>
+      <stop offset=".65" stop-color="#b72a81"/>
+      <stop offset="1" stop-color="#6338bc"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".06" cy="1" r=".80">
+      <stop stop-color="#ffbe53"/>
+      <stop offset=".65" stop-color="#ff8a44" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#ff7541" stop-opacity="0"/>
+    </radialGradient>
+    <style>
+      .small { display: none; }
+      @media (max-width: 20px) {
+        .regular { display: none; }
+        .small { display: inline; }
+      }
+    </style>
+  </defs>
+  <rect width="128" height="128" rx="32" fill="url(#tile)"/>
+  <rect width="128" height="128" rx="32" fill="url(#sun)"/>
+  <g fill="white">
+    <g class="regular">
+      <path d="M22 50h11v36a5 5 0 0 0 5 5h17l4 11H37a15 15 0 0 1-15-15Z"/>
+      <path d="M22 45v-8a10 10 0 0 1 10-10h6l11 18Zm35 0L46 27h16l11 18Zm24 0L70 27h17a5 5 0 0 1 5 5v13Z"/>
+      <path fill-rule="evenodd" d="m46 67 57-19c4-1.4 6 .5 4.8 4.4L94.4 96c-.8 2.8-3.2 3.8-5.7 2.1L72.4 87l-7.7 8.8c-1.4 1.6-3.2 1.1-3.6-1L58 79l-12.3-6.4c-2.8-1.4-2.7-4.3.3-5.6Zm14.6 8 4.2 12.5 3.6-9.1L96 56.7Z"/>
+    </g>
+    <g class="small">
+      <path d="M16 48h16v36q0 4 5 4h15l5 12H35q-19 0-19-17Zm0-5v-9q0-10 10-10h11l12 19Zm42 0L46 24h38q4 0 4 5v14Z"/>
+      <path fill-rule="evenodd" d="m45 66 62-19q5-1 3 4L95 99q-1 4-5 2L72 89l-9 10-6-20-12-7q-5-3 0-6Zm15 10 5 13 5-11 25-20Z"/>
+    </g>
+  </g>
+</svg>
