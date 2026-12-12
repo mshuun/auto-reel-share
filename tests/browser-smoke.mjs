@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -118,8 +118,10 @@ async function event(message) {
         model: request.model, tier: request.service_tier, effort: request.reasoning?.effort,
       });
       const data = summary ? { summary: '공원 달리기', evidence: '캡션에 달리기가 나옵니다.' } :
-        { match: true, banned: false, score: 90, reason: '캡션에 달리기가 나옵니다.' };
-      const body = { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(data) }] }] };
+        { match: true, banned: false, score: 90, reason: '캡션에 달리기가 나옵니다.',
+          ...(request.text.format.schema.required.includes('uncertain') && { uncertain: false }) };
+      const body = { status: 'completed', usage: { input_tokens: 800, output_tokens: 100 },
+        output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(data) }] }] };
       await command('Fetch.fulfillRequest', {
         requestId: params.requestId, responseCode: 200,
         responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64'),
@@ -185,7 +187,7 @@ async function checkToolbarPopup(management, fullTab, popupUrl) {
   try {
     const session = sessions.get(target.targetId);
     await until(() => evaluate(session, "document.querySelector('#run-status')?.textContent === '시작 전'"), 'initialized toolbar popup');
-    const { width, scrollWidth, increment, decrement, minimum } = await evaluate(session, `(() => {
+    const { width, scrollWidth, height, increment, decrement, minimum } = await evaluate(session, `(() => {
       const input = document.querySelector('#scan-limit');
       const more = document.querySelector('#more');
       const less = document.querySelector('#less');
@@ -196,11 +198,14 @@ async function checkToolbarPopup(management, fullTab, popupUrl) {
       const decrement = input.valueAsNumber - initial;
       input.value = '1';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      return { width: innerWidth, scrollWidth: document.documentElement.scrollWidth, increment, decrement, minimum: less.disabled };
+      return { width: innerWidth, scrollWidth: document.documentElement.scrollWidth, height: document.body.scrollHeight,
+        increment, decrement, minimum: less.disabled };
     })()`);
     // A viewport-relative width can collapse Chrome's intrinsic action popup while a full browser tab looks fine.
     assert.ok(width >= 320, 'native toolbar popup collapsed to ' + width + 'px');
     assert.ok(scrollWidth <= width + 1, 'toolbar popup overflow');
+    assert.ok(height <= 600, 'toolbar popup is taller than 600px: ' + height);
+    console.log('Toolbar popup ' + width + ' × ' + height + ' px');
     assert.deepEqual([increment, decrement, minimum], [1, 0, true]);
   } finally {
     await command('Target.closeTarget', { targetId: target.targetId });
@@ -298,6 +303,145 @@ async function checkUncertainDisabledRows(management, watching, url) {
   }
 }
 
+async function checkDeliveryControls(management, popup, watching) {
+  await evaluate(popup, 'window.confirm = () => true');
+  const state = () => evaluate(popup, "chrome.runtime.sendMessage({type:'ui:get'}).then(r => r.state)");
+  async function toggle(id, key, expected) {
+    const selector = JSON.stringify('#' + id);
+    await until(() => evaluate(popup, '!document.querySelector(' + selector + ').disabled'), id);
+    await evaluate(popup, 'document.querySelector(' + selector + ').click()');
+    await until(async () => (await state()).settings[key] === expected, key + ' = ' + expected);
+  }
+  async function start() {
+    await command('Page.bringToFront', {}, watching);
+    const reply = await evaluate(popup, "chrome.runtime.sendMessage({type:'ui:start'})");
+    assert.ok(reply.ok, JSON.stringify(reply));
+  }
+  await toggle('delivery-toggle', 'deliveryPaused', true);
+  await evaluate(management, `(() => {
+    document.querySelector('#page-actions button').click();
+    const form = document.querySelector('#group-form');
+    form.elements.members.value = 'Carol';
+    form.elements.requireApproval.value = 'manual';
+    form.elements.minScore.value = '80';
+    form.requestSubmit();
+  })()`);
+  await until(async () => (await state()).groups[0].requireApproval, 'manual delivery group');
+  assert.equal((await state()).groups[0].minScore, 80);
+
+  await toggle('test-mode', 'testMode', true);
+  await start();
+  const preview = await until(async () => (await state()).reels.find(r => r.testOnly && r.status === 'done'), 'test preview');
+  assert.deepEqual(preview.decisions[0].previewNames, ['Carol']);
+  assert.equal((await state()).queue.length, 0);
+  await toggle('test-mode', 'testMode', false);
+  assert.equal((await state()).settings.deliveryPaused, true);
+  await start();
+  await until(() => evaluate(management, '!!document.querySelector(\'button[aria-label$="전송 승인"]\')'), 'pending approval');
+  assert.equal((await state()).queue[0].status, 'approval');
+
+  const saved = await evaluate(management, `(() => {
+    const localTime = offset => {
+      const date = new Date(Date.now() + offset * 3600000);
+      return [date.getHours(), date.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+    };
+    return chrome.runtime.sendMessage({type:'ui:settings', settings:{ quietStart: localTime(-2), quietEnd: localTime(2) }});
+  })()`);
+  assert.ok(saved.ok, JSON.stringify(saved));
+  await toggle('delivery-toggle', 'deliveryPaused', false);
+  await evaluate(management, 'document.querySelector(\'button[aria-label$="전송 승인"]\').click()');
+  await until(() => evaluate(management, `chrome.runtime.sendMessage({type:'ui:get', mode:'queue'}).then(({state}) =>
+    state.queue[0]?.status === 'ready' && !state.active && state.schedules[state.groups[0].id] > Date.now())`), 'quiet hours after approval');
+  assert.equal(sendClicks.length, 1, 'test, manual review and quiet hours must not click Send');
+  await evaluate(management, 'document.querySelector(\'button[aria-label$="예약 삭제"]\').click()');
+  await until(async () => !(await state()).queue.length, 'final cancellation');
+}
+
+async function screenshot(session, name, width, height) {
+  if (!process.env.REEL_SCREENSHOT_DIR) return;
+  await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, session);
+  await evaluate(session, 'window.scrollTo(0, 0)');
+  const { data } = await command('Page.captureScreenshot', { format: 'png' }, session);
+  await writeFile(path.join(process.env.REEL_SCREENSHOT_DIR, name + '.png'), Buffer.from(data, 'base64'));
+  await command('Emulation.clearDeviceMetricsOverride', {}, session);
+}
+
+async function checkUsageSettings(management, popup, watching) {
+  const ui = (type, payload = {}) => evaluate(management,
+    'chrome.runtime.sendMessage(' + JSON.stringify({ type: 'ui:' + type, ...payload }) + ')');
+  const state = async () => (await ui('get', { mode: 'settings' })).state;
+  const first = await state();
+  assert.equal(first.usage.today.calls, analysisRequests.length);
+  assert.equal(first.usage.today.inputTokens, 800 * analysisRequests.length);
+  assert.equal(first.usage.today.estimated, 0);
+  assert.equal(first.usage.run.calls, 0, 'identical rewatch reuses analysis even after member edits');
+  assert.equal((await ui('settings', { settings: { quietStart: '23:00', quietEnd: '' } })).ok, false);
+  await evaluate(management, "location.hash = 'watch'");
+  await until(() => evaluate(management, "!!document.querySelector('a[href^=\"#reel/test%3A\"]')"), 'test history entry');
+  await evaluate(management, "document.querySelector('a[href^=\"#reel/test%3A\"]').click()");
+  await until(() => evaluate(management, "document.body.innerText.includes('예상 수신자')"), 'test detail preview');
+  assert.equal(await evaluate(management, "document.querySelector('.outbound').href"), 'https://www.instagram.com/reel/ReelSmoke/');
+  await evaluate(management, "document.querySelector('button[aria-pressed]').click()");
+  await until(async () => (await state()).groups[0].feedback?.length, 'positive feedback');
+  await until(() => evaluate(management, "!!document.querySelector('button[aria-pressed=true]')"), 'selected feedback');
+  await screenshot(management, 'preview-record', 1260, 800);
+  await evaluate(management, "location.hash = 'settings'");
+  await until(() => evaluate(management, "!!document.querySelector('[name=dailyBudget]')"), 'budget settings');
+  await evaluate(management, `(() => {
+    const form = document.querySelector('[name=dailyBudget]').form;
+    form.elements.dailyBudget.value = '0.00001';
+    form.elements.monthlyBudget.value = '5';
+    form.elements.retentionDays.value = '30';
+    form.requestSubmit();
+  })()`);
+  await until(async () => (await state()).usage.blocked, 'budget reached');
+  assert.equal((await state()).settings.retentionDays, 30);
+  await command('Page.bringToFront', {}, watching);
+  assert.equal((await ui('start')).ok, false);
+  await evaluate(management, `(() => {
+    const form = document.querySelector('[name=dailyBudget]').form;
+    form.elements.dailyBudget.value = '1';
+    form.requestSubmit();
+  })()`);
+  await until(async () => !(await state()).usage.blocked, 'budget increased');
+  await evaluate(management, `(() => {
+    const auto = document.querySelector('[name=autoModel]');
+    auto.click();
+    auto.form.requestSubmit();
+  })()`);
+  await until(async () => (await state()).settings.autoModel, 'automatic model selection');
+  await evaluate(management, `(() => {
+    const form = document.querySelector('[name=dailyLimit]').form;
+    form.elements.dailyLimit.value = '3';
+    form.elements.quietStart.value = '22:00';
+    form.elements.quietEnd.value = '08:00';
+    form.requestSubmit();
+  })()`);
+  await until(async () => (await state()).settings.dailyLimit === 3, 'daily recipient limit');
+  assert.equal((await state()).settings.quietStart, '22:00');
+  assert.ok((await ui('settings', { settings: { testMode: true } })).ok);
+  const before = analysisRequests.length;
+  assert.ok((await ui('start')).ok);
+  await until(async () => (await state()).usage.run.calls === 2 && (await state()).pendingCount === 0, 'auto test run');
+  assert.deepEqual(analysisRequests.slice(before).map(r => r.model), ['gpt-6-luna','gpt-6-luna']);
+  const payload = JSON.parse(analysisRequests.at(-1).input);
+  assert.deepEqual(payload.feedback, [{ summary: '공원 달리기', match: true }]);
+  assert.equal(sendClicks.length, 1);
+  await until(() => evaluate(popup, "document.querySelector('#test-mode').checked && !document.querySelector('#cost-estimate').hidden"), 'test cost estimate');
+  await screenshot(popup, 'popup', 383, 600);
+  await screenshot(management, 'settings', 1160, 2030);
+  // Another window tightens the daily budget while the monthly budget is being edited.
+  await evaluate(management, `(() => {
+    const monthly = document.querySelector('[name=monthlyBudget]');
+    monthly.value = '3';
+    monthly.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  assert.ok((await ui('settings', { settings: { dailyBudget: 0.5 } })).ok);
+  await evaluate(management, "document.querySelector('[name=monthlyBudget]').form.requestSubmit()");
+  await until(async () => (await state()).settings.monthlyBudget === 3, 'concurrent budget edits');
+  assert.equal((await state()).settings.dailyBudget, 0.5);
+}
+
 try {
   await command('Fetch.enable', { patterns: [{ urlPattern: 'http://*' }, { urlPattern: 'https://*' }] });
   await command('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
@@ -374,8 +518,10 @@ try {
   await evaluate(management, `window.confirm = () => true;
     document.querySelector('button[aria-label$="예약 삭제"]').click()`);
   await until(() => evaluate(management, "chrome.runtime.sendMessage({type:'ui:get'}).then(({state}) => !state.queue.length && state.reels[0].events.some(e => e.type === 'deleted'))"), 'reservation cancelled from the group view');
+  await checkDeliveryControls(management, popup, watching);
+  await checkUsageSettings(management, popup, watching);
   assert.deepEqual(unexpectedRequests, []);
-  console.log('PASS: popup and management, model/tier persistence, capture, AI requests, queue drain, focused send without a receipt, delayed sender closure and held recipients.');
+  console.log('PASS: popup and management, model/tier persistence, capture, AI requests, queue drain, focused send, held recipients, pause, test mode, approval, quiet hours, budgets, caching and feedback.');
 } finally {
   await command('Browser.close').catch(() => chrome.kill());
   await closed;

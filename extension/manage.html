@@ -43,9 +43,12 @@
       <div class="form-grid">
         <label>분류 기준<select name="strictness"><option value="strict">엄격</option><option value="normal" selected>보통</option><option value="broad">폭넓게</option></select></label>
         <label>전송 우선순위<select name="priority"><option value="fifo">먼저 들어온 순서</option><option value="fit">AI 적합도 높은 순서</option><option value="likes">좋아요 많은 순서</option></select></label>
+        <label>전송 방식<select name="requireApproval"><option value="auto">자동 전송</option><option value="manual">검토 후 승인</option></select></label>
+        <label>최소 적합도 (0~100점)<input name="minScore" type="number" min="0" max="100" step="1" value="0" required></label>
         <label>최소 전송 간격 (분)<input name="minMinutes" type="number" min="0" step="any" required></label>
         <label>최대 전송 간격 (분)<input name="maxMinutes" type="number" min="0" step="any" required></label>
       </div>
+      <small>0점이면 점수 제한이 없습니다. 승인한 예약도 수신자나 분류 기준을 바꾸면 다시 검토합니다.</small>
       <p id="group-error" class="feedback" role="alert"></p>
       </div>
       <footer class="row split"><button type="button" class="danger-text" id="delete-group">그룹 삭제</button><button class="primary" type="submit">그룹 저장</button></footer>

@@ -100,6 +100,7 @@ test('worker persists captures before advancing and drains late classifications 
     }
   };
 
+  const classifications = [];
   globalThis.fetch = async (url, request) => {
     assert.equal(url, 'https://api.openai.com/v1/responses');
     const body = JSON.parse(request.body);
@@ -111,7 +112,17 @@ test('worker persists captures before advancing and drains late classifications 
     if (body.text.format.name === 'reel_summary') {
       if (input.caption === 'first') await slowSummary;
       answer = { summary: input.caption, evidence: 'caption ' + input.caption };
-    } else answer = { match: true, banned: false, score: 80, reason: input.summary };
+    } else {
+      const decision = { match: true, banned: false, score: 80, reason: input.summary };
+      if (body.text.format.name === 'reel_groups') {
+        classifications.push(input.groups.map(group => group.interest));
+        answer = { results: input.groups.map(({ index }) => ({ index, ...decision })).reverse() };
+      } else {
+        assert.equal(body.text.format.name, 'reel_group');
+        classifications.push([input.interest]);
+        answer = decision;
+      }
+    }
     return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(answer) }] }] });
   };
   await import('../extension/worker.js');
@@ -143,6 +154,8 @@ test('worker persists captures before advancing and drains late classifications 
   }
   const { state } = await ask({ type: 'ui:get' });
   assert.ok(state.provider.hasKey);
+  assert.deepEqual(classifications, [['film'], ['film']]);
+  assert.equal(state.usage.run.classification, 2);
   assert.ok(!JSON.stringify(state).includes('test-only'));
   assert.ok(!Object.keys(data).some(key => key.startsWith('evidence:')));
 
@@ -161,6 +174,8 @@ test('worker persists captures before advancing and drains late classifications 
   const observed = data.app.reels[0];
   assert.deepEqual(observed.visits.map(v => v.summary), ['first', 'revisited']);
   assert.equal(observed.decisions.at(-1).visitId, observed.visits[1].id);
+  assert.deepEqual(classifications, [['film'], ['film'], ['film', 'new']]);
+  assert.equal((await ask({ type: 'ui:get' })).state.usage.run.classification, 1);
   assert.deepEqual(sent, ['second', 'first']);
 
   await t.test('stale group editors cannot overwrite changes or recreate a deleted group', async () => {
@@ -206,5 +221,44 @@ test('worker persists captures before advancing and drains late classifications 
     }
     assert.deepEqual(data.app.queue.map(q => [q.id, q.status]), [[newId, 'held']]);
     assert.equal((await ask({ type: 'ui:cancel', itemId: newId })).ok, true);
+  });
+
+  await t.test('a confirmed click survives failed writes without a second tab or send', async t => {
+    const { change } = await import('../extension/storage.js');
+    const { wake } = await import('../extension/pipeline.js');
+    const reelId = 'write-outage';
+    await change(app => {
+      engine.recordReel(app, { id: reelId, url: urlFor(reelId) });
+      engine.setSummary(app, reelId, 'fixture');
+      for (const group of app.groups) {
+        engine.applyDecision(app, { reelId, groupId: group.id, revision: group.revision,
+          match: true, banned: false, score: 80, reason: 'fixture' });
+      }
+    });
+    let offline = true;
+    let failures = 0;
+    const local = chrome.storage.local;
+    const set = local.set;
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(local, 'set', async values => {
+      if (sent.includes(reelId) && offline) {
+        failures++;
+        throw new Error('storage busy');
+      }
+      return set(values);
+    });
+    wake();
+    await until(() => failures >= 2 && tabs.size === 1);
+    assert.equal(data.app.active.phase, 'authorized');
+    const lastTab = serial;
+    offline = false;
+    wake();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(data.app.active, null);
+    assert.deepEqual(data.app.queue, []);
+    assert.deepEqual(data.app.deliveries.filter(d => d.reelId === reelId).map(d => d.status),
+      ['sent', 'skipped', 'skipped']);
+    assert.equal(serial, lastTab);
+    assert.equal(sent.filter(id => id === reelId).length, 1);
   });
 });

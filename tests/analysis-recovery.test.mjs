@@ -64,7 +64,11 @@ test('historical retries retain evidence until summary commit and cannot enqueue
   assert.ok(!visible.reels[0].analysisError);
   assert.equal(visible.reels[0].visits[0].facts, undefined);
   assert.ok(visible.reels[0].visits[0].error);
-  await change(app => { Object.values(app.failures)[0].retryAt = 0; });
+  await change(app => {
+    assert.equal(app.throttleUntil, Object.values(app.failures)[0].retryAt);
+    app.throttleUntil = 0;
+    Object.values(app.failures)[0].retryAt = 0;
+  });
   wake();
   await waitFor(() => reel().visits[0].status === 'done');
   assert.deepEqual(reel().visits.map(v => v.summary), ['first', 'latest']);

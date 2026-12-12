@@ -29,6 +29,7 @@
             <button id="more" type="button" aria-label="릴스 수 늘리기" disabled><svg class="glyph" aria-hidden="true"><use href="icons/ui.svg#plus"/></svg></button>
           </div>
         </div>
+        <p id="cost-estimate" hidden></p>
         <progress id="run-progress" aria-label="이번 실행의 탐색 진행률" hidden></progress>
         <button id="run-action" type="submit" class="primary" disabled>
           <svg class="glyph" aria-hidden="true"><use id="run-icon" href="icons/ui.svg#play"/></svg>
@@ -36,6 +37,13 @@
         </button>
       </form>
       <p id="setup" hidden></p>
+    </section>
+    <section class="delivery" aria-label="발송 제어">
+      <div class="row split">
+        <label><input id="test-mode" type="checkbox" disabled>테스트 모드</label>
+        <button id="delivery-toggle" type="button" disabled>발송 일시정지</button>
+      </div>
+      <p id="delivery-detail" role="status"></p>
     </section>
     <nav class="activity" aria-label="대기 현황">
       <a href="manage.html#watch" target="_blank">

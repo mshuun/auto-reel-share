@@ -5,20 +5,20 @@ export async function request(type, data = {}) {
 }
 
 // Suppress late snapshots when a newer read already started.
-export function observe(render, report) {
+export function observe(render, report, options = () => ({})) {
   let version = 0;
   let timer;
   async function refresh() {
     const current = ++version;
     try {
-      const { state } = await request('get');
+      const { state } = await request('get', options());
       if (current === version) render(state);
     } catch (error) {
       if (current === version) report(error);
     }
   }
-  chrome.storage.onChanged.addListener((_changes, area) => {
-    if (area !== 'local' || timer) return;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || timer || (!changes.app && !changes.providerKey)) return;
     timer = setTimeout(() => { timer = undefined; refresh(); }, 120);
   });
   refresh();

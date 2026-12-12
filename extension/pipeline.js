@@ -1,10 +1,10 @@
 import * as engine from './engine.js';
-import { change, clearEvidence, read } from './storage.js';
-import { analysisKey, evidenceKey } from './visits.js';
-import { classify, summarize } from './provider.js';
-import { enrollmentLikes, focusDeliveryTab, originalTab, permalinkMatches, tabRequest } from './browser.js';
+import { change, clearEvidence, read, StorageError } from './storage.js';
+import { analyzeBatch, planAnalysis } from './analysis.js';
+import { focusDeliveryTab, originalTab, permalinkMatches, tabRequest } from './browser.js';
 
 const activeJobs = new Set();
+const pendingResults = new Set();
 let deliveryInProgress = false;
 let checking = false;
 let again = false;
@@ -19,81 +19,18 @@ async function whileWorking(fn) {
   try { return await fn(); } finally { clearInterval(pulse); }
 }
 
-function analysisTarget(app, job) {
-  if (job.providerVersion !== app.providerVersion) return null;
-  const reel = app.reels.find(r => r.id === job.reelId);
-  if (!reel) return null;
-  const observation = job.historical
-    ? reel.visits?.find(v => v.id !== reel.visitId && v.id === job.visitId && v.retryRequested)
-    : reel.visitId === job.visitId && reel;
-  if (!observation) return null;
-  if (!job.groupId) return observation.summary ? null : observation;
-  return observation.targets.includes(job.groupId) && app.groups.some(g => g.id === job.groupId && g.revision === job.revision)
-    ? observation : null;
-}
-
-async function classifyObservation(job, input) {
-  const result = await classify(input.key, input.ai, input.reel, input.group);
-  if (!job.historical && result.match && !input.enrolled) {
-    result.likes = await enrollmentLikes(job.reelId, input.reel.tabId);
-  }
-  await change(app => {
-    const observation = analysisTarget(app, job);
-    if (!observation) return;
-    const reel = app.reels.find(r => r.id === job.reelId);
-    if (job.historical) {
-      // Restoring history must not undo a newer decision, cancellation or delivery.
-      reel.decisions.push({ ...engine.groupDecision(input.group, result), visitId: job.visitId });
-      observation.targets = observation.targets.filter(id => id !== job.groupId);
-    } else if (engine.applyDecision(app, { ...result, ...job })) {
-      reel.decisions.at(-1).visitId = job.visitId;
-    }
-    delete app.failures[analysisKey(job)];
-  });
-}
-
-async function summarizeObservation(job, input, mediaKey) {
-  if (!input.media) throw new Error('저장한 릴스 자료를 찾을 수 없습니다.');
-  const { summary, ...facts } = await summarize(input.key, input.ai, input.media);
-  const written = await change((app, write) => {
-    const observation = analysisTarget(app, job);
-    if (!observation) return false;
-    observation.facts = facts;
-    if (job.historical) observation.summary = summary;
-    else engine.setSummary(app, observation.id, summary);
-    // Erase raw media in the same write as the summary even if the worker stops before remove().
-    write[mediaKey] = null;
-    delete app.failures[analysisKey(job)];
-    return true;
-  });
-  if (written) await clearEvidence(mediaKey);
-}
-
-async function perform(job) {
-  const mediaKey = evidenceKey(job.reelId, job.visitId);
-  const input = await read((app, data) => {
-    const reel = analysisTarget(app, job);
-    if (!reel) return null;
-    return { key: data.providerKey, ai: { model: app.model, serviceTier: app.serviceTier }, reel,
-      group: app.groups.find(g => g.id === job.groupId), media: data[mediaKey],
-      enrolled: app.queue.some(q => q.reelId === job.reelId && q.groupId === job.groupId) };
-  }, job.groupId ? ['providerKey'] : ['providerKey', mediaKey]);
-  if (!input) return;
-  if (job.groupId) return classifyObservation(job, input);
-  return summarizeObservation(job, input, mediaKey);
-}
-
-async function analyze(job) {
-  try { await whileWorking(() => perform(job)); }
+// Only replay completed results, never requests, claims or permission to click.
+// Each transition checks the latest job or claim before committing.
+async function saveResult(apply, mediaKey) {
+  const commit = async () => {
+    const written = await change(apply);
+    // The summary write already replaced the media with null.
+    if (written && mediaKey) await clearEvidence(mediaKey).catch(() => {});
+  };
+  try { await commit(); }
   catch (error) {
-    await change(app => {
-      if (!analysisTarget(app, job)) return;
-      const key = analysisKey(job);
-      const attempt = (app.failures[key]?.attempt || 0) + 1;
-      const retryAt = error.retryable !== false && attempt < 4 ? Date.now() + 30000 * 2 ** (attempt - 1) : null;
-      app.failures[key] = { ...job, message: reason(error), attempt, retryAt };
-      if (!job.groupId && !job.historical) engine.failSummary(app, job.reelId, reason(error));
-    });
+    if (!(error instanceof StorageError)) throw error;
+    pendingResults.add(commit);
   }
 }
 
@@ -134,7 +71,8 @@ async function sendFromTab(tabId, claim) {
     reply = await tabRequest(tabId, {
       type: 'delivery.send', token: claim.id, reelId: claim.reelId, names: claim.names
     }, 45000 + 3000 * claim.names.length);
-    await change(app => {
+    const completedAt = Date.now();
+    await saveResult(app => {
       if (app.active?.id !== claim.id) return;
       if (app.active.phase === 'authorized') {
         if (reply?.ok && reply.status === 'held') {
@@ -143,7 +81,7 @@ async function sendFromTab(tabId, claim) {
         }
         const sent = reply?.ok && reply.status === 'sent' && sameMembers(app.active.selected.map(p => p.name), reply.names);
         engine.finishSend(app, claim.id, sent ? 'sent' : 'unknown', reply?.reason ||
-          (sent ? '개별 전송 버튼을 눌렀습니다.' : '전송 버튼의 클릭 여부를 확인할 수 없습니다.'));
+          (sent ? '개별 전송 버튼을 눌렀습니다.' : '전송 버튼의 클릭 여부를 확인할 수 없습니다.'), completedAt);
       } else if (reply?.ok && reply.status === 'held' && Array.isArray(reply.held) && reply.held.length) {
         engine.authorizeSend(app, claim.id, { resolved: [], held: reply.held }, app.settings.globalMinMinutes);
       } else engine.holdClaim(app, claim.id, reply?.reason || '공유창에서 수신자를 확인할 수 없습니다.');
@@ -162,62 +100,47 @@ async function deliver() {
     await originalTab(claim.reelId, tabId => sendFromTab(tabId, claim), { forDelivery: true });
   } catch (error) {
     // holdClaim records unknown if permission to click had already been durably granted.
-    await change(app => engine.holdClaim(app, claim.id, reason(error)));
+    await saveResult(app => engine.holdClaim(app, claim.id, reason(error)));
   }
 }
 
-function startWork(fn, done) {
-  void fn().catch(() => console.error('릴스 작업 저장 실패')).finally(() => { done(); wake(); });
-}
-
-function* analysisJobs(app) {
-  const groups = new Map(app.groups.map(group => [group.id, group]));
-  for (const reel of app.reels) {
-    const retries = (reel.visits ?? []).filter(visit => visit.retryRequested && visit.id !== reel.visitId);
-    for (const observation of [reel, ...retries]) {
-      const historical = observation !== reel;
-      const job = { reelId: reel.id, visitId: historical ? observation.id : reel.visitId, historical };
-      if (!observation.summary) {
-        yield job;
-        continue;
-      }
-      for (const groupId of observation.targets) {
-        const group = groups.get(groupId);
-        if (group) yield { ...job, groupId, revision: group.revision };
-      }
-    }
-  }
+async function startWork(fn, done) {
+  try { await fn(); }
+  catch {
+    // A failed claim must wait for the recovery alarm instead of spinning on the same item.
+    console.error('릴스 작업 저장 실패');
+    return;
+  } finally { done(); }
+  wake();
 }
 
 async function inspect() {
+  for (const commit of pendingResults) {
+    await commit();
+    pendingResults.delete(commit);
+  }
   const now = Date.now();
   const plan = await read(app => {
     let due = engine.nextSendAt(app, app.settings.globalMinMinutes, now);
     const send = !deliveryInProgress && due !== null && due <= now;
     if (send) due = null;
-    const jobs = [];
-    for (const job of analysisJobs(app)) {
-      const key = analysisKey(job);
-      if (activeJobs.has(key)) continue;
-      const failure = app.failures[key];
-      if (failure && (failure.retryAt === null || failure.retryAt > now)) {
-        if (failure.retryAt !== null) due = Math.min(due ?? Infinity, failure.retryAt);
-      } else if (jobs.length + activeJobs.size < 3) jobs.push({ ...job, providerVersion: app.providerVersion });
-    }
-    return { jobs, send, due };
+    const analysis = planAnalysis(app, activeJobs, now);
+    if (analysis.due != null) due = Math.min(due ?? Infinity, analysis.due);
+    return { batches: analysis.batches, send, due };
   });
+  if (pendingResults.size) { again = true; return; }
   if (plan.send && !deliveryInProgress) {
     deliveryInProgress = true;
     startWork(() => whileWorking(deliver), () => { deliveryInProgress = false; });
   }
-  for (const job of plan.jobs) {
-    const key = analysisKey(job);
+  for (const { key, jobs } of plan.batches) {
     activeJobs.add(key);
-    startWork(() => analyze(job), () => activeJobs.delete(key));
+    startWork(() => whileWorking(() => analyzeBatch(jobs, saveResult)), () => activeJobs.delete(key));
   }
   clearTimeout(timer);
   if (plan.due != null && plan.due > now) {
     timer = setTimeout(wake, Math.min(2147483647, Math.max(1, plan.due - Date.now())));
+    timer.unref?.();
     await chrome.alarms.create('queue-due', { when: plan.due });
   }
 }
@@ -225,7 +148,8 @@ async function inspect() {
 export function wake() {
   if (checking) { again = true; return; }
   checking = true;
-  void (async () => {
-    do { again = false; await inspect(); } while (again);
-  })().catch(() => console.error('릴스 작업 확인 실패')).finally(() => { checking = false; });
+  void inspect().catch(() => console.error('릴스 작업 확인 실패')).finally(() => {
+    checking = false;
+    if (again) { again = false; wake(); }
+  });
 }

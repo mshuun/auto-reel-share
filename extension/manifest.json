@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Auto Reel Share",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "120",
   "description": "Instagram 릴스 가운데 관심사에 맞는 영상만 골라 그룹 일정에 맞춰 각 수신자에게 개별 DM으로 보냅니다.",
   "permissions": ["storage", "unlimitedStorage", "alarms", "scripting"],

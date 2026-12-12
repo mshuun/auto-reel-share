@@ -52,9 +52,15 @@ main { padding: 21px 20px 0; }
 #setup, #feedback { margin-top: 10px; font-size: 12px; color: var(--muted); }
 #feedback { color: var(--danger); }
 #setup a { font-weight: 660; text-decoration: underline; }
+.delivery { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--edge); }
+.delivery label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+#test-mode { margin: 0; width: 16px; height: 16px; }
+#delivery-toggle { font-size: 13px; padding: 6px 10px; }
+#delivery-detail, #cost-estimate { color: var(--muted); font-size: 12px; margin-top: 6px; }
+#delivery-detail.warn, #cost-estimate.warn { color: var(--warn); }
 .activity {
   display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--edge);
-  margin-top: 20px; padding: 13px 0;
+  margin-top: 12px; padding: 12px 0;
 }
 .activity a {
   display: flex; align-items: flex-start; flex-direction: column; gap: 2px; min-width: 0;

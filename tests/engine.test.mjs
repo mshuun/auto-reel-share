@@ -224,6 +224,48 @@ test('pre-click holds and verified no-click grants never charge a send or consum
   assert.deepEqual(s.deliveries.map(d => d.status), ['held', 'held']);
 });
 
+test('a manual retry keeps its account while an overlapping alias send is in flight', () => {
+  const s = createState();
+  group(s, 'A', { members: ['First'] });
+  group(s, 'B', { members: ['Alias'] });
+  reel(s, 'r');
+  classify(s, 'r', 'A');
+  classify(s, 'r', 'B');
+  const first = claimNext(s);
+  authorizeSend(s, first.id, { resolved: [{ name: 'First', identity: 'ig-id:42' }] });
+  releaseUnsent(s, first.id, '선택이 해제되었습니다.');
+  const other = claimNext(s);
+  authorizeSend(s, other.id, { resolved: [{ name: 'Alias', identity: 'ig-id:42' }] });
+  assert.ok(retryHeld(s, first.itemId));
+  finishSend(s, other.id, 'unknown');
+  assert.equal(claimNext(s), null);
+  assert.deepEqual(s.queue, []);
+  assert.equal(s.deliveries.at(-1).priorStatus, 'unknown');
+});
+
+test('a narrowed automatic retry cannot silently switch accounts or lose a verified identity', () => {
+  const s = createState();
+  group(s, 'A', { members: ['First', 'Alias'] });
+  reel(s, 'r');
+  classify(s, 'r', 'A');
+  const mixed = claimNext(s);
+  const resolved = mixed.names.map(name => ({ name, identity: 'ig-id:42' }));
+  assert.deepEqual(authorizeSend(s, mixed.id, { resolved }), [resolved[0]]);
+  releaseUnsent(s, mixed.id, '', Date.now(), { retry: true });
+  for (const identity of ['ig-id:99', '']) {
+    const copy = structuredClone(s);
+    const retry = claimNext(copy);
+    assert.deepEqual(retry.names, ['First']);
+    assert.deepEqual(authorizeSend(copy, retry.id, { resolved: [{ name: 'First', identity }] }), []);
+    assert.equal(copy.queue[0].status, 'held');
+    assert.equal(copy.lastSentAt, null);
+  }
+  const verified = claimNext(s);
+  assert.deepEqual(authorizeSend(s, verified.id, { resolved: [resolved[0]] }), [resolved[0]]);
+  finishSend(s, verified.id, 'sent');
+  assert.deepEqual(s.queue, []);
+});
+
 test('member names are stored in the same canonical Unicode form as the share dialog', () => {
   const s = createState();
   group(s, 'A', { members: ['나무'.normalize('NFD'), '나무', '가을'.normalize('NFD'), 'LEE', 'Lee'] });
@@ -236,6 +278,84 @@ test('member names are stored in the same canonical Unicode form as the share di
 });
 
 for (const status of ['sent', 'unknown']) {
+  test(status + ' closes a verified no-click hold under another name for the same account', () => {
+    const s = createState();
+    group(s, 'A', { members: ['First'] });
+    group(s, 'B', { members: ['Alias'] });
+    reel(s, 'r');
+    classify(s, 'r', 'A');
+    classify(s, 'r', 'B');
+    const identity = 'ig-id:42';
+    const a = claimNext(s, 0, 21);
+    authorizeSend(s, a.id, { resolved: [{ name: 'First', identity }] }, 0, 22);
+    releaseUnsent(s, a.id, '선택이 해제되었습니다.', 23);
+    assert.equal(s.queue[0].held[0].identity, identity);
+    assert.equal(s.lastSentAt, null);
+
+    const b = claimNext(s, 0, 24);
+    const alias = { name: 'Alias', identity };
+    assert.deepEqual(authorizeSend(s, b.id, { resolved: [alias] }, 0, 25), [alias]);
+    finishSend(s, b.id, status, '', 26);
+    assert.deepEqual(s.queue, []);
+    assert.equal(retryHeld(s, a.itemId), false);
+    assert.deepEqual(s.deliveries.map(d => [d.name, d.status]),
+      [['First', 'held'], ['Alias', status], ['First', 'skipped']]);
+    assert.equal(s.deliveries.at(-1).priorStatus, status);
+  });
+
+  test(status + ' is reconciled when a late match arrives during global cooldown', () => {
+    const s = createState();
+    group(s, 'sender');
+    group(s, 'duplicate');
+    group(s, 'partial', { members: ['가을', '봄'] });
+    reel(s, 'r');
+    classify(s, 'r', 'sender');
+    const send = claimNext(s, 1, 25);
+    resolve(s, send);
+    finishSend(s, send.id, status, '', 31);
+
+    classify(s, 'r', 'duplicate', {}, 32);
+    assert.deepEqual(s.queue, []);
+    assert.equal(nextSendAt(s, 1, 32), null);
+    upsertGroup(s, { id: 'duplicate', members: ['여름'] }, 33);
+    classify(s, 'r', 'partial', {}, 34);
+    assert.deepEqual(s.queue.map(item => item.groupId), ['partial']);
+    assert.deepEqual(s.deliveries.filter(d => d.status === 'skipped').map(d => [d.groupId, d.priorStatus]),
+      [['duplicate', status], ['partial', status]]);
+    assert.equal(claimNext(s, 1, 60030), null);
+    assert.deepEqual(claimNext(s, 1, 60031).names, ['봄']);
+    assert.equal(s.deliveries.length, 3);
+  });
+
+  test(status + ' preserves holds and closes satisfied reservations on member edits', () => {
+    const s = createState();
+    group(s, 'A', { members: ['One', 'Two', 'Three'], minMinutes: 1, maxMinutes: 1 });
+    reel(s, 'r');
+    classify(s, 'r', 'A');
+    const send = claimNext(s, 0, 25);
+    const held = { name: 'Two', reason: '동명이인' };
+    authorizeSend(s, send.id, { resolved: [{ name: 'One' }], held: [held, { name: 'Three' }] }, 0, 26);
+    finishSend(s, send.id, status, '', 27);
+
+    upsertGroup(s, { id: 'A', members: ['Two'] }, 28);
+    assert.equal(s.queue[0].status, 'held');
+    assert.deepEqual(s.queue[0].held, [held]);
+    assert.equal(nextSendAt(s, 0, 28), null);
+    upsertGroup(s, { id: 'A', members: ['One', 'Two', 'Four'] }, 29);
+    assert.equal(s.queue[0].status, 'ready');
+    const prepared = claimNext(s, 0, 60027);
+    assert.deepEqual(prepared.names, ['Four']);
+    upsertGroup(s, { id: 'A', bannedTopics: ['뉴스'] }, 60028);
+    assert.deepEqual(resolve(s, prepared, 60029), []);
+    upsertGroup(s, { id: 'A', members: ['One', 'Two'] }, 60030);
+    assert.equal(s.queue[0].status, 'review');
+    upsertGroup(s, { id: 'A', members: ['One'], bannedTopics: ['광고'] }, 60031);
+    assert.deepEqual(s.queue, []);
+    assert.deepEqual(pendingDecisions(s), []);
+    assert.equal(s.reels[0].status, 'done');
+    assert.equal(classify(s, 'r', 'A', {}, 60032), false);
+  });
+
   test(status + ' reconciles held and rechecking queues while preserving unresolved holds', () => {
     const s = createState();
     group(s, 'completed-hold', { members: ['A'] });

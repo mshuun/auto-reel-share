@@ -106,6 +106,27 @@ function groupPage(group, history) {
     groupQueue(state, group, command));
 }
 
+function queryView() {
+  const { section, id, tab } = route();
+  if (section === 'reel') return { mode: 'reel', reelId: id };
+  if (section === 'group') return { mode: tab === 'sent' ? 'group' : 'queue', groupId: id };
+  if (section === 'watch' || section === 'deliveries') {
+    return { mode: section === 'watch' ? 'watch' : 'send', page: Number(id) || 1 };
+  }
+  return { mode: section === 'settings' ? 'settings' : 'queue' };
+}
+
+function pageLinks(section) {
+  const { page, totalPages } = state;
+  if (totalPages < 2) return [];
+  const nav = el('nav', 'row');
+  nav.setAttribute('aria-label', '기록 페이지');
+  if (page > 1) nav.append(link('이전', '#' + section + '/' + (page - 1), 'action-link'));
+  nav.append(el('span', 'note', page + ' / ' + totalPages));
+  if (page < totalPages) nav.append(link('다음', '#' + section + '/' + (page + 1), 'action-link'));
+  return [nav];
+}
+
 function render(next = state) {
   if (!next) return;
   state = next;
@@ -135,7 +156,7 @@ function render(next = state) {
       break;
     }
     case 'watch':
-      setHeader('시청 릴스', '시청 기록 ' + state.reels.reduce((count, r) => count + reelVisits(r).length, 0) + '건');
+      setHeader('시청 릴스', '릴스 기록 ' + state.totalReels + '건', ...pageLinks('watch'));
       child = watches(state);
       break;
     case 'queue':
@@ -143,7 +164,7 @@ function render(next = state) {
       child = queues(state, command);
       break;
     case 'deliveries':
-      setHeader('전송 로그', '수신자별 처리 기록 ' + state.deliveries.length + '건');
+      setHeader('전송 로그', '수신자별 처리 기록 ' + state.totalDeliveries + '건', ...pageLinks('deliveries'));
       child = deliveryLog(state);
       break;
     case 'group': {
@@ -157,7 +178,7 @@ function render(next = state) {
         const visits = reelVisits(reel);
         const visit = page.tab ? visits.find(v => String(v.id) === page.tab) : visits.at(-1);
         if (visit) {
-          setHeader(reel.id, new Date(visit.watchedAt).toLocaleString('ko-KR') + ' 시청', link('시청 릴스 목록', '#watch'));
+          setHeader(reel.sourceId ?? reel.id, new Date(visit.watchedAt).toLocaleString('ko-KR') + ' 시청', link('시청 릴스 목록', '#watch'));
           child = reelPage(state, reel, visit, command);
         }
       }
@@ -177,8 +198,9 @@ function render(next = state) {
   }
 }
 
-const refresh = observe(render, report);
+const refresh = observe(render, report, queryView);
 window.addEventListener('hashchange', () => {
-  render();
+  view.setAttribute('aria-busy', 'true');
+  refresh();
   if (!$('group-dialog').open) title.focus({ preventScroll: true });
 });

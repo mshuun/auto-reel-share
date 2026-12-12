@@ -1,13 +1,13 @@
-import { groupSendAt, orderedItems } from './engine.js';
+import { groupSendAt, orderedItems, recipientPlan } from './engine.js';
 import { el, externalLink, glyph, link, reelVisits } from './ui.js';
 
 const priorities = { fifo: '먼저 들어온 순서', fit: 'AI 적합도 높은 순서', likes: '좋아요 많은 순서' };
 const statuses = {
   waiting: '분석 대기', pending: '요약 대기', classifying: '분류 중', retryWait: '재시도 대기', done: '분석 완료', error: '분석 오류',
-  ready: '대기 중', review: '재검사 중', held: '보류', sending: '발송 중',
+  ready: '대기 중', review: '재검사 중', held: '보류', sending: '발송 중', approval: '승인 대기',
   sent: '전송 요청', unknown: '결과 미확인', skipped: '건너뜀',
 };
-const tones = { done: 'good', sent: 'good', held: 'warn', review: 'warn', error: 'bad', unknown: 'bad' };
+const tones = { done: 'good', sent: 'good', held: 'warn', review: 'warn', approval: 'warn', error: 'bad', unknown: 'bad' };
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'medium' });
 const time = at => Number.isFinite(at) ? dateFormat.format(at) : '알 수 없음';
 const likes = value => Number.isFinite(value) ? value.toLocaleString('ko-KR') + '개' : '알 수 없음';
@@ -17,7 +17,8 @@ export const blank = message => el('p', 'blank', message);
 const note = message => el('p', 'note', message);
 const reelRoute = (id, visitId) => '#reel/' + encodeURIComponent(id) + (visitId == null ? '' : '/' + encodeURIComponent(visitId));
 function reelLink(id, visitId) {
-  const code = el('span', id.length <= 16 ? 'reel-code' : 'long-code', id);
+  const label = id.replace(/^test:/, '');
+  const code = el('span', label.length <= 16 ? 'reel-code' : 'long-code', label);
   const a = link(code, reelRoute(id, visitId), 'reel-link');
   a.prepend(el('span', 'reel-thumb', glyph('reels')));
   return a;
@@ -89,6 +90,7 @@ export function watches(s) {
   rows.sort((a,b) => b.visit.watchedAt - a.visit.watchedAt);
   return table(['릴스', '요약', '시청 시각', '분석 상태'], rows.map(({ reel, visit, index }) => {
     const source = el('div', '', reelLink(reel.id, visit.id));
+    if (reel.testOnly) source.append(badge('테스트', 'warn'));
     if (reel.visits?.length > 1) source.append(el('div', 'subtle', index + '번째 시청'));
     return [source, excerpt(visit.summary), time(visit.watchedAt), status(visit.status)];
   }));
@@ -103,14 +105,36 @@ function decisionBadge(decision) {
   return decision.match ? badge('선택', 'good') : badge('제외');
 }
 
+function feedbackControls(group, reel, visit, command) {
+  if (!group || !visit.summary) return '—';
+  const current = group.feedback?.find(e => e.reelId === reel.id && e.visitId === visit.id);
+  const controls = el('div', 'actions');
+  for (const [label, match] of [['적합', true], ['부적합', false], ['취소', null]]) {
+    if (match === null && !current) continue;
+    const button = action(label, b => {
+      const cancel = match === false && !reel.testOnly ? '이 시청 기록의 해당 그룹 예약이 남아 있다면 취소합니다. ' : '';
+      if (!confirm(cancel + '이 그룹의 대기 항목을 다시 검사하며 AI 비용이 발생할 수 있습니다. 피드백을 변경할까요?')) return;
+      command(b, 'feedback', { groupId: group.id, expectedVersion: group.editVersion ?? 0,
+        reelId: reel.id, visitId: visit.id, match }, '그룹의 분류 예시를 변경했습니다.');
+    });
+    if (match !== null) {
+      button.setAttribute('aria-pressed', String(current?.match === match));
+      button.disabled = current?.match === match;
+    }
+    controls.append(button);
+  }
+  return controls;
+}
+
 export function reelPage(s, reel, visit, command) {
   const visits = reelVisits(reel);
-  const original = externalLink('원본 릴스 열기', 'https://www.instagram.com/reel/' + encodeURIComponent(reel.id) + '/', 'outbound');
+  const original = externalLink('원본 릴스 열기', 'https://www.instagram.com/reel/' + encodeURIComponent(reel.sourceId ?? reel.id) + '/', 'outbound');
   original.append(glyph('arrow-up-right'));
   const current = visit.id === (reel.visitId ?? visits.at(-1).id);
   const error = visit.error || (current && (reel.analysisError || reel.error));
   const info = el('div', 'surface', el('div', 'row split', status(visit.status), original),
     el('p', 'summary', visit.summary || '요약이 아직 없습니다.'), note('좋아요 ' + likes(visit.likes)));
+  if (reel.testOnly) info.prepend(badge('테스트 기록 · 실제 발송 안 함', 'warn'));
   for (const text of visit.notes || []) if (typeof text === 'string') info.append(note(text));
   if (error) {
     info.append(el('p', 'feedback', error));
@@ -121,11 +145,19 @@ export function reelPage(s, reel, visit, command) {
   const isFirstVisit = visit === visits[0] || !visit.id || visit.id === 'original';
   const decisions = reel.decisions.filter(d => d.visitId ? d.visitId === visit.id : isFirstVisit)
     .sort((a, b) => b.at - a.at);
-  const decisionRows = decisions.map(d => [groupLink(s, d.groupId, d.groupName),
-    decisionBadge(d),
-    d.reason || '—', Number.isFinite(d.score) ? d.score + '점' : '—', time(d.at)]);
+  const displayed = new Set();
+  const decisionRows = decisions.map(d => {
+    const result = el('div', '', decisionBadge(d));
+    if (reel.testOnly && d.match) result.append(note('예상 수신자 · ' + (d.previewNames?.join(', ') || '없음')));
+    const group = s.groups.find(g => g.id === d.groupId);
+    const controls = displayed.has(d.groupId) ? '—' : feedbackControls(group, reel, visit, command);
+    displayed.add(d.groupId);
+    return [groupLink(s, d.groupId, d.groupName), result, d.reason || '—',
+      Number.isFinite(d.score) ? d.score + '점' : '—', time(d.at), controls];
+  });
   const log = el('div', '', section('릴스 요약', info),
-    section('그룹별 분류 결과', decisionRows.length ? table(['그룹', '결과', '근거', '적합도', '분류 시각'], decisionRows) : blank('분류 결과가 아직 없습니다.')));
+    section('그룹별 분류 결과', decisionRows.length ? table(['그룹', '결과', '근거', '적합도', '분류 시각', '관심사 피드백'], decisionRows) : blank('분류 결과가 아직 없습니다.')));
+  if (decisionRows.length) log.append(note('그룹별로 최근 5개의 평가와 요약 일부를 다음 AI 요청에 포함합니다. 피드백은 금지 주제보다 우선하지 않습니다.'));
   if (reel.events.length) {
     const rows = [...reel.events].sort((a,b) => b.at - a.at).map(e => [time(e.at), groupLink(s, e.groupId, e.groupName), e.reason]);
     log.append(section('예약 변경 기록', table(['시각', '그룹', '내용'], rows)));
@@ -142,8 +174,11 @@ export function reelPage(s, reel, visit, command) {
 }
 
 export function schedule(s, group) {
+  if (s.settings.testMode) return '테스트 모드 · 실제 발송 중지';
+  if (s.settings.deliveryPaused) return '발송 일시정지';
   const now = Date.now();
-  const available = groupSendAt(s, group, s.settings.globalMinMinutes, now);
+  const available = s.schedules ? s.schedules[group.id] : groupSendAt(s, group, s.settings.globalMinMinutes, now);
+  if (available == null) return '현재 발송 가능한 예약 없음';
   return '다음 전송 가능 ' + (available <= now ? '· 지금' : '· ' + time(available));
 }
 
@@ -152,9 +187,25 @@ export function groupQueue(s, group, command) {
   if (!items.length) return emptyState('queue', '대기 중인 릴스가 없습니다', '이 그룹의 관심사에 맞는 릴스가 들어오면 여기에 표시됩니다.');
   return table(['순위', '릴스', '등록 시각', '적합도', '좋아요', '상태', '예약 관리'], items.map((item, index) => {
     const stateCell = el('div', '', status(item.status));
+    const plan = s.plans?.[item.id] ?? recipientPlan(s, item);
+    if (item.status === 'approval' && (plan.reason || item.reason)) {
+      stateCell.append(el('div', 'subtle', plan.reason || item.reason));
+    }
+    if (plan.pending.length) stateCell.append(el('div', 'subtle', '수신 예정 · ' + plan.pending.join(', ')));
+    if (plan.deferred.length) stateCell.append(el('div', 'subtle', '일일 한도 도달 · ' + plan.deferred.join(', ')));
     for (const person of item.held || []) stateCell.append(el('div', 'subtle', person.name + ' · ' + person.reason));
     const data = { itemId: item.id };
     const actions = el('div', 'actions');
+    if (item.status === 'approval') {
+      const approve = action('전송 승인', b => {
+        const names = [...plan.pending, ...plan.deferred].join(', ');
+        if (confirm(`‘${group.name}’ 그룹의 ${names} 님에게 이 릴스의 예약 전송을 승인할까요?`)) {
+          command(b, 'approve', { ...data, approvalVersion: item.approvalVersion }, '예약 전송을 승인했습니다.');
+        }
+      }, 'primary');
+      approve.setAttribute('aria-label', group.name + '의 ' + item.reelId + ' 전송 승인');
+      actions.append(approve);
+    }
     if (item.status === 'held') actions.append(action('다시 확인', b => command(b, 'retry', data, '보류 수신자를 다시 확인합니다.')));
     const cancel = action('삭제', b => {
       if (confirm(`‘${group.name}’ 대기열에서 이 릴스의 남은 전송 예약을 삭제할까요?`)) command(b, 'cancel', data, '이 그룹의 전송 예약을 삭제했습니다.');
@@ -162,7 +213,8 @@ export function groupQueue(s, group, command) {
     cancel.setAttribute('aria-label', group.name + '의 ' + item.reelId + ' 예약 삭제');
     cancel.disabled = s.active?.itemId === item.id && s.active.phase === 'authorized';
     actions.append(cancel);
-    return [String(index + 1), reelLink(item.reelId), time(item.addedAt), item.score + '점', likes(item.likes), stateCell, actions];
+    return [String(index + 1), reelLink(item.reelId, item.status === 'review' ? undefined : item.visitId),
+      time(item.addedAt), item.score + '점', likes(item.likes), stateCell, actions];
   }));
 }
 
@@ -181,7 +233,7 @@ export function queues(s, command) {
 export function deliveryLog(s) {
   if (!s.deliveries.length) return emptyState('send', '아직 전송 기록이 없습니다', '릴스가 발송되면 수신자별 전송 결과를 확인할 수 있습니다.',
     link('전체 대기열 보기', '#queue', 'action-link'));
-  const rows = [...s.deliveries].sort((a,b) => b.at - a.at).map(d => [time(d.at), reelLink(d.reelId),
+  const rows = [...s.deliveries].sort((a,b) => b.at - a.at).map(d => [time(d.at), reelLink(d.reelId, d.visitId),
     groupLink(s, d.groupId, d.groupName), d.name, status(d.status), d.reason || '—']);
   return table(['시각', '릴스', '그룹', '수신자', '결과', '사유'], rows);
 }
@@ -204,8 +256,9 @@ export function groupHistory(s, group) {
     const details = el('details', 'record',
       el('summary', 'record-head', el('span', 'reel-thumb', glyph('reels')),
         el('span', 'record-title', el('strong', '', id), el('small', '', labels)), el('span', 'meta', time(entries[0].at)), glyph('chevron-right')),
-      el('div', 'record-body', reelLink(id),
-        table(['수신자', '전송 결과', '사유', '시각'], entries.map(d => [d.name, status(d.status), d.reason || '—', time(d.at)]))));
+      el('div', 'record-body', reelLink(id, entries[0].visitId),
+        table(['수신자', '전송 결과', '사유', '시각'], entries.map(d => [d.name, status(d.status), d.reason || '—',
+          d.visitId ? link(time(d.at), reelRoute(id, d.visitId)) : time(d.at)]))));
     details.dataset.reel = id;
     out.append(details);
   }
